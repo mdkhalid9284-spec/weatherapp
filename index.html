@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Current Weather </title>
+<style>
+  :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;margin:0;color:#111}
+  body{display:flex;align-items:center;justify-content:center;min-height:100vh;background:linear-gradient(180deg,#eaf6ff,#fff);padding:20px}
+  .card{width:100%;max-width:720px;background:#fff;border-radius:12px;box-shadow:0 8px 30px rgba(20,30,60,0.08);padding:20px}
+  .row{display:flex;gap:12px;align-items:center}
+  input[type="text"]{flex:1;padding:10px;border-radius:8px;border:1px solid #ddd}
+  button{padding:10px 12px;border-radius:8px;border:none;background:#0366d6;color:#fff;cursor:pointer}
+  .muted{color:#666;font-size:0.9rem}
+  .weather{margin-top:18px;display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center}
+  .big{font-size:48px;font-weight:700}
+  .meta{font-size:0.95rem}
+  .small{font-size:0.9rem;color:#444}
+  .error{color:#c0392b}
+  footer{margin-top:14px;font-size:0.85rem;color:#666}
+</style>
+</head>
+<body>
+  <div class="card" role="main">
+    <h2>Current Weather</h2>
+    <div class="row" style="margin-top:8px">
+      <input id="place" type="text" placeholder="Type city/place (e.g. Mumbai) and press Enter or Search" />
+      <button id="searchBtn">Search</button>
+      <button id="locBtn" title="Use browser location">Use My Location</button>
+    </div>
+    <div id="status" class="muted" style="margin-top:10px">Tip: allow location for automatic results.</div>
+
+    <div id="result" class="weather" style="display:none">
+      <div>
+        <div id="locName" class="small"></div>
+        <div id="temp" class="big"></div>
+        <div id="cond" class="meta"></div>
+      </div>
+      <div style="text-align:right">
+        <div id="time" class="small"></div>
+        <div id="wind" class="small" style="margin-top:8px"></div>
+        <div id="coords" class="small muted" style="margin-top:8px"></div>
+      </div>
+    </div>
+
+    <div id="error" style="margin-top:12px" class="error"></div>
+
+    <footer>
+      Powered by Open-Meteo (free, no key). If geolocation fails, search a place name. See console for raw API JSON.
+    </footer>
+  </div>
+
+<script>
+/* ---------- Configuration & endpoints ---------- */
+const GEOCODING_BASE = 'https://geocoding-api.open-meteo.com/v1/search';
+const FORECAST_BASE = 'https://api.open-meteo.com/v1/forecast';
+
+/* small mapping of Open-Meteo weathercodes to text (not exhaustive) */
+const weatherCodeMap = {
+  0: 'Clear sky',
+  1: 'Mainly clear',
+  2: 'Partly cloudy',
+  3: 'Overcast',
+  45: 'Fog',
+  48: 'Depositing rime fog',
+  51: 'Light drizzle',
+  53: 'Moderate drizzle',
+  55: 'Dense drizzle',
+  61: 'Slight rain',
+  63: 'Moderate rain',
+  65: 'Heavy rain',
+  71: 'Light snow',
+  73: 'Moderate snow',
+  75: 'Heavy snow',
+  80: 'Rain showers',
+  81: 'Moderate rain showers',
+  82: 'Violent rain showers',
+  95: 'Thunderstorm',
+  96: 'Thunderstorm with slight hail',
+  99: 'Thunderstorm with heavy hail'
+};
+
+const el = {
+  status: document.getElementById('status'),
+  place: document.getElementById('place'),
+  searchBtn: document.getElementById('searchBtn'),
+  locBtn: document.getElementById('locBtn'),
+  result: document.getElementById('result'),
+  locName: document.getElementById('locName'),
+  temp: document.getElementById('temp'),
+  cond: document.getElementById('cond'),
+  time: document.getElementById('time'),
+  wind: document.getElementById('wind'),
+  coords: document.getElementById('coords'),
+  error: document.getElementById('error')
+};
+
+/* ---------- Helpers ---------- */
+function showError(msg){ el.error.textContent = msg; el.result.style.display='none'; }
+function clearError(){ el.error.textContent = ''; }
+function showStatus(msg){ el.status.textContent = msg; }
+
+/* Convert the Open-Meteo response to UI */
+function renderWeather(placeLabel, lat, lon, data){
+  clearError();
+  if(!data || !data.current_weather){ showError('No current weather data returned'); return; }
+  const cw = data.current_weather;
+  el.locName.textContent = placeLabel;
+  el.temp.textContent = Math.round(cw.temperature) + '°C';
+  el.cond.textContent = (weatherCodeMap[cw.weathercode] || `Weather code ${cw.weathercode}`);
+  el.time.textContent = `Observed: ${new Date(cw.time).toLocaleString()}`;
+  el.wind.textContent = `Wind: ${cw.windspeed} m/s @ ${cw.winddirection}°`;
+  el.coords.textContent = `Lat ${lat.toFixed(3)}, Lon ${lon.toFixed(3)}`;
+  el.result.style.display = 'grid';
+  console.log('raw current_weather', cw);
+}
+
+/* ---------- API calls ---------- */
+
+/* fetch forecast (current weather) for lat,lon */
+async function fetchCurrentWeather(lat, lon, placeLabel='Selected location'){
+  showStatus('Fetching weather…');
+  clearError();
+  try{
+    // timezone=auto returns times in local timezone
+    const url = `${FORECAST_BASE}?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&current_weather=true&timezone=auto`;
+    console.log('Forecast URL:', url);
+    const res = await fetch(url);
+    if(!res.ok) throw new Error('Forecast API error: ' + res.status);
+    const json = await res.json();
+    renderWeather(placeLabel, lat, lon, json);
+    showStatus('Data last fetched: ' + new Date().toLocaleTimeString());
+  }catch(err){
+    console.error(err);
+    showError('Failed to get current weather: ' + err.message);
+    showStatus('Error');
+  }
+}
+
+/* geocode a place name -> lat/lon (returns first match) */
+async function geocodePlace(place){
+  showStatus(`Searching place "${place}"…`);
+  clearError();
+  try{
+    const url = `${GEOCODING_BASE}?name=${encodeURIComponent(place)}&count=1&language=en&format=json`;
+    console.log('Geocoding URL:', url);
+    const res = await fetch(url);
+    if(!res.ok) throw new Error('Geocoding API error: ' + res.status);
+    const json = await res.json();
+    if(!json.results || json.results.length===0) throw new Error('No place found');
+    const item = json.results[0];
+    const label = `${item.name}${item.admin1 ? ', '+item.admin1 : ''}${item.country ? ', '+item.country : ''}`;
+    return {lat: item.latitude, lon: item.longitude, label};
+  }catch(err){
+    console.error(err);
+    showError('Geocoding failed: ' + err.message);
+    showStatus('Error');
+    return null;
+  }
+}
+
+/* ---------- UI actions ---------- */
+el.searchBtn.addEventListener('click', async ()=>{
+  const q = el.place.value.trim();
+  if(!q){ showError('Type a city or place name first'); return; }
+  const g = await geocodePlace(q);
+  if(g) fetchCurrentWeather(g.lat, g.lon, g.label);
+});
+
+el.place.addEventListener('keydown', (ev)=>{ if(ev.key==='Enter') el.searchBtn.click(); });
+
+el.locBtn.addEventListener('click', ()=>{
+  if(!navigator.geolocation){ showError('Geolocation not supported by browser'); return; }
+  showStatus('Requesting browser location…');
+  navigator.geolocation.getCurrentPosition(async pos=>{
+    const lat = pos.coords.latitude;
+    const lon = pos.coords.longitude;
+    // optional reverse-geocoding: use geocoding API with lat/lon? But we can just label with coords
+    fetchCurrentWeather(lat, lon, 'Your location');
+  }, err=>{
+    console.error(err);
+    showError('Location denied or unavailable: ' + err.message);
+    showStatus('Use search instead');
+  }, {timeout:10000});
+});
+
+/* Try automatic on load */
+(async function init(){
+  if('permissions' in navigator){
+    try{
+      const p = await navigator.permissions.query({name:'geolocation'});
+      if(p.state === 'granted'){ el.locBtn.click(); return; }
+      // if 'prompt' or 'denied' we don't auto-prompt, user can press button
+    }catch(e){ /* ignore */ }
+  }
+  showStatus('Click "Use My Location" or search a place.');
+})();
+</script>
+</body>
+</html>
